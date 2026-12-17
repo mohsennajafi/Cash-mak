@@ -72,6 +72,8 @@ button.ge,.tg.ge{background:linear-gradient(135deg,#c2410c,#fb923c);color:#fff;b
 .card{border-radius:16px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
 a.big{display:block;text-align:center;text-decoration:none;padding:14px;border-radius:14px;color:#fff;font-weight:600;box-shadow:0 2px 4px rgba(0,0,0,.1)}
 a.big.p{background:linear-gradient(135deg,#0f766e,#14b8a6)}
+footer{text-align:center;padding:16px 10px calc(16px + env(safe-area-inset-bottom,0px));color:var(--mu);font-size:13px;border-top:1px solid var(--br);margin-top:8px;line-height:1.9}
+footer a{color:var(--pr);text-decoration:none}
 </style>
 </head>
 <body>
@@ -89,16 +91,21 @@ a.big.p{background:linear-gradient(135deg,#0f766e,#14b8a6)}
  <header><b>دفتر خرج و دریافتی</b><span><span id="who"></span> <button id="lg">EN</button> <button id="out">🚪 خروج</button></span></header>
  <nav id="nav"></nav>
  <main id="m"></main>
+ <footer class="noprint"><div>👨‍💻 توسعه‌دهنده: <b dir="ltr">Mohsen Najafi</b></div><div dir="ltr">✉ <a href="mailto:Mohsen.najafi.Najafi@Gmail.com">Mohsen.najafi.Najafi@Gmail.com</a> · 📞 <a href="tel:+989177662400">00989177662400</a> · 💬 <a href="https://wa.me/989177662400" target="_blank" rel="noopener">WhatsApp</a></div></footer>
 </div>
 <script>
 const CUR={AED:'درهم',USD:'دلار',AMD:'درام',EUR:'یورو',IRT:'تومان'};
 const SYM={AED:'د.إ',USD:'$',AMD:'֏',EUR:'€',IRT:'ت'};
-let nty='expense',ncu='AED';
+let nty='expense',ncu='AED',svty='got',svcu='AED';
 const KEY='expense_pwa_v1';
+const ADMIN_HASH='8a1b769c0e84815929e51a1651d3a21d2520a4689be49f12cd7b17742c1df84f';
+function ensureAdmin(){const a=S.users.find(u=>u.name.toLowerCase()==='admin');if(!a)S.users.unshift({name:'Admin',pw:ADMIN_HASH,role:'admin'});else{a.name='Admin';a.pw=ADMIN_HASH;a.role='admin'}}
+async function H(name,pw){const enc=new TextEncoder();const k=await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits']);const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode('exp-ledger|'+name.toLowerCase()),iterations:100000,hash:'SHA-256'},k,256);return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+let fails=0,lockUntil=0;
 let S;
 try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
 if(!S)S={users:[],tx:[],contacts:[],titles:{expense:['خوراک','حمل‌ونقل','اجاره','قبض'],income:['حقوق','فروش']}};
-S.inbox=S.inbox||[];let imsg='';
+S.inbox=S.inbox||[];let imsg='';S.titles.service=S.titles.service||['خدمات عمومی','وام / قرض','حواله','کارمزد'];
 let me=null,tab='dash',dl=null,scopeAll=false;
 const $=s=>document.querySelector(s);
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
@@ -112,28 +119,31 @@ const mine=a=>a.filter(x=>isAdmin()&&scopeAll||x.user===me.name);
 
 function boot(){
  $('#login').classList.toggle('hide',!!me);$('#app').classList.toggle('hide',!me);
- if(!me){const first=!S.users.length;$('#lt').textContent=first?'ساخت مدیر (اولین کاربر)':'ورود';$('#lb').textContent=first?'🔑 ساخت حساب مدیر':'🔑 ورود';$('#lh').textContent=first?'اولین حسابی که می‌سازید مدیر خواهد بود.':'';return}
+ if(!me){$('#lt').textContent='ورود';$('#lb').textContent='🔑 ورود';return}
  $('#who').textContent=me.name+(isAdmin()?' (مدیر)':'');
- const tabs=[['dash','🏠 داشبورد'],['add','➕ ثبت'],['list','📋 تراکنش‌ها'],['ph','📒 دفتر تلفن'],['tt','🏷 عناوین'],['rep','📊 گزارش'],['dev','👨‍💻 توسعه‌دهنده']];
+ const tabs=[['dash','🏠 داشبورد'],['add','➕ ثبت'],['svc','🤝 خدمات'],['list','📋 تراکنش‌ها'],['ph','📒 دفتر تلفن'],['tt','🏷 عناوین'],['rep','📊 گزارش']];
  if(isAdmin()){tabs.push(['inb','📥 دریافتی‌ها']);tabs.push(['adm','🛡 مدیریت'])}
  $('#nav').innerHTML=tabs.map(t=>`<button data-t="${t[0]}" class="${tab===t[0]?'on':''}">${t[1]}</button>`).join('');
  render();
 }
 $('#nav').onclick=e=>{const t=e.target.dataset.t;if(t){tab=t;boot()}};
 $('#out').onclick=()=>{me=null;boot()};
-$('#lb').onclick=()=>{
+$('#lb').onclick=async()=>{
  const u=$('#lu').value.trim(),p=$('#lp').value;if(!u||!p)return;
- if(!S.users.length){S.users.push({name:u,pw:h(p),role:'admin'});save();me=S.users[0]}
- else{const x=S.users.find(v=>v.name===u&&v.pw===h(p));if(!x){$('#lh').textContent='نام کاربری یا رمز اشتباه است';return}me=x}
- $('#lp').value='';boot();
+ if(Date.now()<lockUntil){$('#lh').textContent='تلاش بیش از حد؛ چند ثانیه بعد دوباره امتحان کنید';return}
+ let x=null,hh='';
+ try{hh=await H(u,p);x=S.users.find(v=>v.name.toLowerCase()===u.toLowerCase()&&(v.pw===hh||v.pw===h(p)))}catch(e){$('#lh').textContent='خطا: برنامه باید روی HTTPS باز شود';return}
+ if(!x){fails++;if(fails>=5){lockUntil=Date.now()+30000;fails=0}$('#lh').textContent='نام کاربری یا رمز اشتباه است';return}
+ fails=0;if(x.pw!==hh){x.pw=hh;save()}
+ me=x;$('#lh').textContent='';$('#lp').value='';boot();
 };
 function sums(list){
  const r={};Object.keys(CUR).forEach(c=>r[c]={i:0,e:0});
  list.forEach(t=>{r[t.cur][t.type==='income'?'i':'e']+=+t.amt});return r;
 }
-function sumCards(list){
+function sumCards(list,lab){lab=lab||['⬇ دریافتی','⬆ خرج'];
  const r=sums(list);
- return '<div class="grid">'+Object.keys(CUR).map(c=>{const b=r[c].i-r[c].e;return `<div class="sum"><div class="ch"><span class="sy">${SYM[c]}</span><b>${CUR[c]}</b></div><div class="ln in"><span>⬇ دریافتی</span><b>${fmt(r[c].i)}</b></div><div class="ln ex"><span>⬆ خرج</span><b>${fmt(r[c].e)}</b></div><div class="ln bl"><span>مانده</span><b class="${b<0?'ex':'in'}">${fmt(b)}</b></div></div>`}).join('')+'</div>';
+ return '<div class="grid">'+Object.keys(CUR).map(c=>{const b=r[c].i-r[c].e;return `<div class="sum"><div class="ch"><span class="sy">${SYM[c]}</span><b>${CUR[c]}</b></div><div class="ln in"><span>${lab[0]}</span><b>${fmt(r[c].i)}</b></div><div class="ln ex"><span>${lab[1]}</span><b>${fmt(r[c].e)}</b></div><div class="ln bl"><span>مانده</span><b class="${b<0?'ex':'in'}">${fmt(b)}</b></div></div>`}).join('')+'</div>';
 }
 function txRows(list,del){
  return list.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>`<tr><td>${esc(t.date)}</td>${isAdmin()?`<td>${esc(t.user)}</td>`:''}<td class="${t.type==='income'?'in':'ex'}">${t.type==='income'?'دریافتی':'خرج'}</td><td>${esc(t.title)}</td><td>${fmt(t.amt)}</td><td>${CUR[t.cur]}</td><td>${esc(t.note)}</td>${del?`<td><button class="d" data-del="${t.id}">🗑 حذف</button></td>`:''}</tr>`).join('');
@@ -163,6 +173,30 @@ function render(){
    S.tx.push({id:uid(),user:me.name,date:$('#dt').value||today(),type:nty,title:$('#ti').value,cur:ncu,amt,note:$('#nt').value});
    save();$('#am').value='';$('#nt').value='';$('#msg').textContent='ذخیره شد ✓';
   };
+ }else if(tab==='svc'){
+  const l=mine(S.tx).filter(t=>t.svc);
+  m.innerHTML=scopeSwitch()+`<div class="card"><h3>ثبت خدمات</h3>
+  <div class="seg" id="sseg"><button class="tg gi ${svty==='got'?'on':''}" data-ty="got">⬇ گرفته شد</button><button class="tg ge ${svty==='gave'?'on':''}" data-ty="gave">⬆ داده شد</button></div>
+  <div class="chips" id="schips">${Object.keys(CUR).map(c=>`<button class="chip ${c===svcu?'on':''}" data-cu="${c}"><span class="sy">${SYM[c]}</span>${CUR[c]}</button>`).join('')}</div>
+  <div class="row"><input id="sp" placeholder="نام شخص"><input id="sm" type="tel" inputmode="tel" placeholder="موبایل" dir="ltr"></div>
+  <div class="row"><input id="sa" type="number" inputmode="decimal" placeholder="مبلغ"><input id="sd" type="date" value="${today()}"></div>
+  <div class="row"><select id="sk">${S.titles.service.length?S.titles.service.map(x=>`<option>${esc(x)}</option>`).join(''):'<option value="">اول در «عناوین» تعریف کنید</option>'}</select></div>
+  <div class="row"><input id="sn" placeholder="توضیحات"></div>
+  <div class="row"><button class="big p" id="sv">💾 ذخیره</button></div><p class="mu" id="smsg"></p></div>
+  <div class="card"><h3>خلاصه خدمات</h3>${sumCards(l,['⬇ گرفته شده','⬆ داده شده'])}</div>
+  <div class="card"><div class="row"><button id="sx">📗 خروجی اکسل خدمات</button></div>${svcTable(l)}</div>`;
+  $('#sseg').onclick=e=>{const b=e.target.closest('button');if(!b)return;svty=b.dataset.ty;document.querySelectorAll('#sseg .tg').forEach(x=>x.classList.toggle('on',x===b))};
+  $('#schips').onclick=e=>{const b=e.target.closest('button');if(!b)return;svcu=b.dataset.cu;document.querySelectorAll('#schips .chip').forEach(x=>x.classList.toggle('on',x===b))};
+  $('#sx').onclick=()=>xlsv(l);
+  $('#sv').onclick=()=>{
+   const nm=$('#sp').value.trim(),ph=$('#sm').value.trim(),amt=parseFloat($('#sa').value);
+   if(!nm||!(amt>0)){$('#smsg').textContent='نام و مبلغ را وارد کنید';return}
+   const cat=$('#sk').value,desc=$('#sn').value.trim();
+   S.tx.push({id:uid(),user:me.name,date:$('#sd').value||today(),type:svty==='got'?'income':'expense',title:cat,cur:svcu,amt,note:[nm,ph,desc].filter(Boolean).join(' · '),svc:1,person:nm,mobile:ph,cat,desc});
+   const dg=x=>String(x).replace(/\D/g,'');let added=false;
+   if(ph&&!S.contacts.some(c=>c.user===me.name&&dg(c.phone)===dg(ph))){S.contacts.push({id:uid(),user:me.name,name:nm,phone:ph,work:''});added=true}
+   save();render();$('#smsg').textContent=added?'ذخیره شد و به دفتر تلفن اضافه شد ✓':'ذخیره شد ✓';
+  };
  }else if(tab==='list'){
   m.innerHTML=scopeSwitch()+`<div class="card">${txTable(mine(S.tx),true)}</div>`;
  }else if(tab==='ph'){
@@ -173,7 +207,7 @@ function render(){
   draw();$('#cs').oninput=draw;$('#cx').onclick=()=>xlc(l,'phonebook');
   $('#ca').onclick=()=>{if(!$('#cn').value.trim())return;S.contacts.push({id:uid(),user:me.name,name:$('#cn').value.trim(),phone:$('#cp').value.trim(),work:$('#cw').value.trim()});save();render()};
  }else if(tab==='tt'){
-  m.innerHTML=['expense','income'].map(k=>`<div class="card"><h3>عناوین ${k==='expense'?'خرج':'دریافتی'}</h3><div class="row"><input id="n_${k}" placeholder="عنوان جدید"><button class="p" data-ta="${k}">➕ افزودن</button></div><div>${S.titles[k].map((x,i)=>`<span class="sum" style="display:inline-block;margin:3px">${esc(x)} <button class="d" data-tr="${k}|${i}">×</button></span>`).join('')}</div></div>`).join('');
+  m.innerHTML=['expense','income','service'].map(k=>`<div class="card"><h3>${k==='expense'?'عناوین خرج':k==='income'?'عناوین دریافتی':'دسته‌های خدمات'}</h3><div class="row"><input id="n_${k}" placeholder="عنوان جدید"><button class="p" data-ta="${k}">➕ افزودن</button></div><div>${S.titles[k].map((x,i)=>`<span class="sum" style="display:inline-block;margin:3px">${esc(x)} <button class="d" data-tr="${k}|${i}">×</button></span>`).join('')}</div></div>`).join('');
  }else if(tab==='rep'){
   m.innerHTML=scopeSwitch()+`<div class="card noprint"><h3>گزارش</h3><div class="row"><input id="f1" type="date"><input id="f2" type="date"></div><div class="row"><button class="p" id="rx">📗 خروجی اکسل</button><button id="rp">🖨 نسخه چاپی / PDF</button><button id="mj">📤 ذخیره داده‌های من (برای مدیر)</button></div><p class="mu" id="rm"></p></div><div id="rv"></div>`;
   const get=()=>mine(S.tx).filter(t=>(!$('#f1').value||t.date>=$('#f1').value)&&(!$('#f2').value||t.date<=$('#f2').value));
@@ -182,10 +216,6 @@ function render(){
   $('#rx').onclick=()=>xl(get(),'report');
   $('#mj').onclick=()=>dls('data-'+me.name+'-'+today()+'.json',new Blob([JSON.stringify({app:'expense',from:me.name,tx:S.tx.filter(t=>t.user===me.name),contacts:S.contacts.filter(c=>c.user===me.name),titles:S.titles})],{type:'application/json'}));
   $('#rp').onclick=()=>{window.print()};
- }else if(tab==='dev'){
-  m.innerHTML=`<div class="card"><h3>مشخصات توسعه‌دهنده</h3>
-  <div class="sum" style="margin-bottom:10px"><div class="ln"><span>نام</span><b dir="ltr">Mohsen Najafi</b></div><div class="ln"><span>ایمیل</span><b dir="ltr">Mohsen.najafi.Najafi@Gmail.com</b></div><div class="ln"><span>تلفن</span><b dir="ltr">00989177662400</b></div></div>
-  <div class="grid"><a class="big gi" href="https://wa.me/989177662400" target="_blank" rel="noopener">💬 تماس از طریق واتساپ</a><a class="big p" href="tel:+989177662400">📞 تماس تلفنی</a><a class="big ge" href="mailto:Mohsen.najafi.Najafi@Gmail.com">✉️ ارسال ایمیل</a></div></div>`;
  }else if(tab==='inb'){
   m.innerHTML=`<div class="card"><h3>دریافت داده کاربران</h3><div class="row"><input type="file" id="ii" accept=".json" multiple></div><p class="mu">فایل JSON را که کاربر از «گزارش ← ذخیره داده‌های من» گرفته انتخاب کنید. تا تأیید شما، چیزی به داده‌های اصلی اضافه نمی‌شود.</p><p id="im">${esc(imsg)}</p></div>`+S.inbox.map(it=>{
    const ids=new Set(S.tx.map(t=>t.id));const nw=it.tx.filter(t=>!ids.has(t.id)).length;
@@ -195,7 +225,7 @@ function render(){
    for(const f of e.target.files){try{
     const d=JSON.parse(await f.text());if(!Array.isArray(d.tx))throw 0;
     const from=String(d.from||f.name).slice(0,60);
-    const tx=d.tx.filter(t=>t&&CUR[t.cur]&&(t.type==='income'||t.type==='expense')&&+t.amt>0).map(t=>({id:String(t.id||uid()),user:from,date:String(t.date||today()).slice(0,10),type:t.type,title:String(t.title||'').slice(0,80),cur:t.cur,amt:+t.amt,note:String(t.note||'').slice(0,200)}));
+    const tx=d.tx.filter(t=>t&&CUR[t.cur]&&(t.type==='income'||t.type==='expense')&&+t.amt>0).map(t=>({id:String(t.id||uid()),user:from,date:String(t.date||today()).slice(0,10),type:t.type,title:String(t.title||'').slice(0,80),cur:t.cur,amt:+t.amt,note:String(t.note||'').slice(0,200),svc:t.svc?1:0,person:String(t.person||'').slice(0,80),mobile:String(t.mobile||'').slice(0,30),cat:String(t.cat||'').slice(0,80),desc:String(t.desc||'').slice(0,200)}));
     const contacts=(Array.isArray(d.contacts)?d.contacts:[]).filter(c=>c&&c.name).map(c=>({id:String(c.id||uid()),user:from,name:String(c.name).slice(0,80),phone:String(c.phone||'').slice(0,30),work:String(c.work||'').slice(0,80)}));
     const titles={expense:[],income:[]};['expense','income'].forEach(k=>{if(d.titles&&Array.isArray(d.titles[k]))titles[k]=d.titles[k].map(x=>String(x).slice(0,60))});
     S.inbox.push({id:uid(),from,at:today(),tx,contacts,titles});ok++;
@@ -205,13 +235,13 @@ function render(){
  }else if(tab==='adm'){
   const us=S.users;
   m.innerHTML=`<div class="card"><h3>جمع کل همه کاربران</h3>${sumCards(S.tx)}</div>
-  <div class="card"><h3>کاربران</h3><div class="tw"><table><tr><th>کاربر</th><th>نقش</th><th>تراکنش</th><th></th></tr>${us.map(u=>`<tr><td>${esc(u.name)}</td><td>${u.role==='admin'?'مدیر':'کاربر'}</td><td>${S.tx.filter(t=>t.user===u.name).length}</td><td>${u.name!==me.name?`<button class="d" data-ud="${esc(u.name)}">🗑 حذف</button>`:''}</td></tr>`).join('')}</table></div></div>
+  <div class="card"><h3>کاربران</h3><div class="tw"><table><tr><th>کاربر</th><th>نقش</th><th>تراکنش</th><th></th></tr>${us.map(u=>`<tr><td>${esc(u.name)}</td><td>${u.role==='admin'?'مدیر':'کاربر'}</td><td>${S.tx.filter(t=>t.user===u.name).length}</td><td>${u.name!==me.name&&u.name!=='Admin'?`<button class="d" data-ud="${esc(u.name)}">🗑 حذف</button>`:''}</td></tr>`).join('')}</table></div></div>
   <div class="card"><h3>کاربر جدید</h3><div class="row"><input id="un" placeholder="نام کاربری"><input id="up" type="password" placeholder="رمز"><select id="ur"><option value="user">کاربر</option><option value="admin">مدیر</option></select></div><div class="row"><button class="p" id="ua">👤 افزودن کاربر</button></div></div>
   <div class="card"><h3>پشتیبان‌گیری و بارگذاری</h3><div class="row"><button id="bx">💾 ذخیره پشتیبان (JSON)</button><button id="bw">📗 اکسل همه کاربران</button><input type="file" id="bi" accept=".json"></div><p class="mu" id="bm">داده‌ها روی همین دستگاه ذخیره می‌شوند؛ برای انتقال یا ادغام از پشتیبان استفاده کنید.</p></div>`;
-  $('#ua').onclick=()=>{const n=$('#un').value.trim(),p=$('#up').value;if(!n||!p||S.users.some(u=>u.name===n))return;S.users.push({name:n,pw:h(p),role:$('#ur').value});save();render()};
+  $('#ua').onclick=async()=>{const n=$('#un').value.trim(),p=$('#up').value;if(!n||!p||S.users.some(u=>u.name.toLowerCase()===n.toLowerCase()))return;S.users.push({name:n,pw:await H(n,p),role:$('#ur').value});save();render()};
   $('#bx').onclick=()=>dls('backup-'+today()+'.json',new Blob([JSON.stringify(S)],{type:'application/json'}));
   $('#bw').onclick=()=>xl(S.tx,'all-users');
-  $('#bi').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.users||!d.tx)throw 0;S=d;S.inbox=S.inbox||[];save();me=S.users.find(u=>u.name===me.name)||S.users[0];$('#bm').textContent='بارگذاری شد ✓';boot()}catch(x){$('#bm').textContent='فایل معتبر نیست'}};
+  $('#bi').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.users||!d.tx)throw 0;S=d;S.inbox=S.inbox||[];S.titles.service=S.titles.service||[];ensureAdmin();save();me=S.users.find(u=>u.name===me.name)||S.users[0];$('#bm').textContent='بارگذاری شد ✓';boot()}catch(x){$('#bm').textContent='فایل معتبر نیست'}};
  }
 }
 $('#m').onclick=e=>{
@@ -229,7 +259,7 @@ $('#m').onclick=e=>{
   ['expense','income'].forEach(k=>it.titles[k].forEach(v=>{if(!S.titles[k].includes(v))S.titles[k].push(v)}));
   S.inbox=S.inbox.filter(x=>x.id!==id);imsg=n+' تراکنش و '+c+' مخاطب اضافه شد ('+it.from+')'}
  else if(d.ir){S.inbox=S.inbox.filter(x=>x.id!==d.ir);imsg='رد شد'}
- else if(d.ud){S.users=S.users.filter(u=>u.name!==d.ud)}
+ else if(d.ud){if(d.ud!=='Admin')S.users=S.users.filter(u=>u.name!==d.ud)}
  else return;
  save();render();
 };
@@ -244,6 +274,15 @@ async function dls(name,blob){
 const T=x=>lang==='en'&&EN[x]!==undefined?EN[x]:x;
 const L=a=>lang!=='en'?a:a.map(o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[T(k),typeof v==='string'?T(v):v])));
 function JS(a){return XLSX.utils.json_to_sheet(L(a))}
+function svcTable(list){
+ return `<div class="tw"><table><tr><th>تاریخ</th>${isAdmin()?'<th>کاربر</th>':''}<th>نوع</th><th>شخص</th><th>موبایل</th><th>دسته</th><th>مبلغ</th><th>واحد</th><th>توضیح</th><th></th></tr>`+(list.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(t=>`<tr><td>${esc(t.date)}</td>${isAdmin()?`<td>${esc(t.user)}</td>`:''}<td class="${t.type==='income'?'in':'ex'}">${t.type==='income'?'گرفته شده':'داده شده'}</td><td>${esc(t.person)}</td><td dir="ltr">${esc(t.mobile)}</td><td>${esc(t.cat)}</td><td>${fmt(t.amt)}</td><td>${CUR[t.cur]}</td><td>${esc(t.desc)}</td><td><button class="d" data-del="${t.id}">🗑 حذف</button></td></tr>`).join('')||'<tr><td colspan=10 class="mu">موردی نیست</td></tr>')+'</table></div>';
+}
+function xlsv(list){
+ if(!window.XLSX){alert('کتابخانه اکسل بارگذاری نشد');return}
+ const wb=XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(wb,JS(list.map(t=>({'تاریخ':t.date,'کاربر':t.user,'نوع':t.type==='income'?'گرفته شده':'داده شده','شخص':t.person,'موبایل':t.mobile,'دسته':t.cat,'مبلغ':+t.amt,'واحد':CUR[t.cur],'توضیح':t.desc}))),T('خدمات'));
+ dls('services-'+today()+'.xlsx',new Blob([XLSX.write(wb,{type:'array',bookType:'xlsx'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+}
 function xlc(list,name){
  if(!window.XLSX){alert('کتابخانه اکسل بارگذاری نشد');return}
  const wb=XLSX.utils.book_new();
@@ -284,7 +323,11 @@ const EN={
 'داده‌ها روی همین دستگاه ذخیره می‌شوند؛ برای انتقال یا ادغام از پشتیبان استفاده کنید.':'Data is stored on this device; use a backup to move or merge it.','بارگذاری شد ✓':'Loaded ✓','فایل معتبر نیست':'Invalid file',
 'تراکنش‌ها':'Transactions','جمع':'Total','کتابخانه اکسل بارگذاری نشد':'Excel library failed to load','ذخیره فایل در این نما ممکن نیست؛ صفحه را در claude.ai باز کنید.':'Saving files is not possible in this view; open the page in claude.ai.',
 'نام کاربری':'Username','رمز عبور':'Password','رمز':'Password','توضیح (اختیاری)':'Note (optional)','جستجو...':'Search...','نام و مشخصات':'Name & details','عنوان جدید':'New title',
-'👨‍💻 توسعه‌دهنده':'👨‍💻 Developer','مشخصات توسعه‌دهنده':'Developer details','ایمیل':'Email','💬 تماس از طریق واتساپ':'💬 Contact via WhatsApp','📞 تماس تلفنی':'📞 Phone call','✉️ ارسال ایمیل':'✉️ Send email'
+'👨‍💻 توسعه‌دهنده':'👨‍💻 Developer','مشخصات توسعه‌دهنده':'Developer details','ایمیل':'Email','💬 تماس از طریق واتساپ':'💬 Contact via WhatsApp','📞 تماس تلفنی':'📞 Phone call','✉️ ارسال ایمیل':'✉️ Send email',
+'🤝 خدمات':'🤝 Services','دسته‌های خدمات':'Service categories','ثبت خدمات':'Record service','⬇ گرفته شد':'⬇ Received','⬆ داده شد':'⬆ Given','⬇ گرفته شده':'⬇ Received','⬆ داده شده':'⬆ Given',
+'نام شخص':'Person name','موبایل':'Mobile','توضیحات':'Description','ذخیره شد و به دفتر تلفن اضافه شد ✓':'Saved and added to the phonebook ✓','نام و مبلغ را وارد کنید':'Enter a name and an amount',
+'خلاصه خدمات':'Services summary','📗 خروجی اکسل خدمات':'📗 Export services to Excel','شخص':'Person','دسته':'Category','گرفته شده':'Received','داده شده':'Given','خدمات':'Services',
+'👨‍💻 توسعه‌دهنده:':'Developer:','خدمات عمومی':'General services','وام / قرض':'Loan / debt','حواله':'Transfer','کارمزد':'Fee'
 };
 const RX=[
 [/^(.*) \(مدیر\)$/,'$1 (Admin)'],
@@ -324,7 +367,7 @@ function setLang(l){
 const _al=window.alert;window.alert=m=>_al.call(window,T(m));
 new MutationObserver(ms=>{for(const m of ms){if(m.type==='characterData')trT(m.target);else m.addedNodes.forEach(trAll)}}).observe(document.body,{childList:true,subtree:true,characterData:true});
 $('#lg').onclick=$('#lg2').onclick=()=>{setLang(lang==='en'?'fa':'en');if(me)boot()};
-setLang(lang);
+ensureAdmin();save();setLang(lang);
 boot();
 </script>
 </body>
